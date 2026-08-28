@@ -13,6 +13,8 @@ assert.match(html, /aria-expanded/, "the expandable task section should expose i
 assert.match(html, /last 4 weeks/, "completed task history should explain its retention window");
 assert.match(html, /data-action="restore"/, "each completed task should offer a persistent Undo action");
 assert.match(html, /data-action="edit"/, "each open action should offer an Edit control");
+assert.match(html, /data-action="delete"/, "tasks should offer a Delete control");
+assert.match(html, /Are you sure you want to delete/, "deleting should require an explicit confirmation");
 assert.match(html, /class="edit-form"/, "open actions should support inline editing");
 
 const stubElement = {
@@ -28,14 +30,21 @@ const stubElement = {
   hidden: false,
 };
 
+const todoStore = new Map([
+  ["benos:todo-list:v1", JSON.stringify({
+    tasks: [{ id:"open", text:"Open task" }],
+    completed: [{ id:"done", text:"Done task", completedAt:new Date().toISOString() }],
+  })],
+]);
+
 const sandbox = {
   document: {
     getElementById: () => Object.create(stubElement),
     elementFromPoint: () => null,
   },
   localStorage: {
-    getItem: () => null,
-    setItem() {},
+    getItem: (key) => todoStore.get(key) || null,
+    setItem: (key, value) => todoStore.set(key, String(value)),
   },
   CSS: { escape: (value) => value },
   Date,
@@ -53,6 +62,10 @@ assert.equal(typeof sandbox.pruneCompleted, "function", "pruneCompleted should b
 assert.equal(typeof sandbox.groupCompletedTasks, "function", "groupCompletedTasks should be available for testing");
 assert.equal(typeof sandbox.restoreCompletedTask, "function", "restoreCompletedTask should be available for testing");
 assert.equal(typeof sandbox.updateTaskText, "function", "updateTaskText should be available for testing");
+assert.equal(typeof sandbox.deleteTask, "function", "deleteTask should be available for testing");
+assert.equal(typeof sandbox.confirmTaskDeletion, "function", "confirmTaskDeletion should be available for testing");
+assert.equal(typeof sandbox.deleteOpenTask, "function", "deleteOpenTask should be available for testing");
+assert.equal(typeof sandbox.deleteCompletedTask, "function", "deleteCompletedTask should be available for testing");
 
 const tasks = [
   { id:"a", text:"First" },
@@ -83,6 +96,61 @@ assert.equal(
   sandbox.updateTaskText(tasks, "b", "   "),
   tasks,
   "an open action cannot be changed to empty text"
+);
+
+const deletedTasks = sandbox.deleteTask(tasks, "b");
+assert.deepEqual(
+  deletedTasks.map((task) => task.id),
+  ["a", "c", "d"],
+  "deleting a task should remove only the selected task"
+);
+assert.deepEqual(
+  tasks.map((task) => task.id),
+  ["a", "b", "c", "d"],
+  "deleting should not mutate the existing task collection"
+);
+assert.equal(
+  sandbox.deleteTask(tasks, "missing"),
+  tasks,
+  "deleting an unknown task should leave the list alone"
+);
+
+let confirmationMessage = "";
+sandbox.confirm = (message) => {
+  confirmationMessage = message;
+  return false;
+};
+assert.equal(
+  sandbox.confirmTaskDeletion({ text:"First" }),
+  false,
+  "deletion should stop when confirmation is declined"
+);
+assert.equal(
+  confirmationMessage,
+  'Are you sure you want to delete "First"? This cannot be undone.',
+  "deletion confirmation should explain that the action cannot be undone"
+);
+
+sandbox.confirm = () => false;
+sandbox.deleteOpenTask("open");
+assert.deepEqual(
+  JSON.parse(todoStore.get("benos:todo-list:v1")).tasks.map((task) => task.id),
+  ["open"],
+  "declining deletion should keep the open task in local storage"
+);
+
+sandbox.confirm = () => true;
+sandbox.deleteOpenTask("open");
+assert.deepEqual(
+  JSON.parse(todoStore.get("benos:todo-list:v1")).tasks,
+  [],
+  "confirming deletion should remove the open task from local storage"
+);
+sandbox.deleteCompletedTask("done");
+assert.deepEqual(
+  JSON.parse(todoStore.get("benos:todo-list:v1")).completed,
+  [],
+  "confirming deletion should remove a completed task from local storage"
 );
 
 const now = new Date("2026-07-22T12:00:00Z");
