@@ -10,7 +10,7 @@ No accounts. No sync. No cloud.
 
 ## Current apps
 
-- **Scratchpad** — timestamped local notes with search
+- **Scratchpad** — timestamped local notes with search, shown as Markdown (tables, lists, code) or raw text
 - **To-do List** — a priority-ordered list with the top three kept in view and four weeks of done history
 - **ISO Week Viewer** — list ISO week numbers and the Monday date for each week in a selected year
 - **Layout Builder** — arrange labelled measured rectangles on a fixed canvas for sheet cuts, rooms, and simple spatial plans

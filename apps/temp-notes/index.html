@@ -168,7 +168,80 @@
       line-height: 1.45;
     }
     .note textarea.edit-text:focus { border-color: #2a8aa0; }
-    .note.editing pre { display: none; }
+    .note.editing pre, .note.editing .md { display: none; }
+
+    .seg {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .seg button {
+      border: 0;
+      background: var(--panel);
+      color: var(--muted);
+      padding: 8px 10px;
+      font-family: var(--mono);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .seg button + button { border-left: 1px solid var(--border); }
+    .seg button[aria-pressed="true"] { background: #16323b; color: var(--accent); }
+
+    .md {
+      padding: 12px 14px;
+      font-size: 14px;
+      line-height: 1.55;
+      word-break: break-word;
+      cursor: text;
+    }
+    .md > :first-child { margin-top: 0; }
+    .md > :last-child { margin-bottom: 0; }
+    .md p, .md ul, .md ol, .md blockquote, .md pre, .md .md-table { margin: 0 0 10px; }
+    .md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin: 14px 0 8px; line-height: 1.25; }
+    .md h1 { font-size: 20px; }
+    .md h2 { font-size: 17px; }
+    .md h3 { font-size: 15px; }
+    .md h4, .md h5, .md h6 { font-size: 14px; color: var(--muted); }
+    .md ul, .md ol { padding-left: 22px; }
+    .md li { margin: 2px 0; }
+    .md li > ul, .md li > ol { margin: 2px 0; }
+    .md li.task { list-style: none; margin-left: -20px; }
+    .md li.task input { margin: 0 6px 0 0; vertical-align: -2px; accent-color: var(--accent); }
+    .md a { color: var(--accent); }
+    .md code {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      background: rgba(255,255,255,.06);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 1px 5px;
+    }
+    .md pre.md-code {
+      padding: 10px 12px;
+      background: rgba(0,0,0,.25);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow-x: auto;
+      white-space: pre;
+    }
+    .md pre.md-code code { background: none; border: 0; padding: 0; }
+    .md blockquote {
+      border-left: 3px solid #2a8aa0;
+      padding: 2px 0 2px 12px;
+      color: var(--muted);
+    }
+    .md hr { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
+    .md .md-table { overflow-x: auto; }
+    .md table { border-collapse: collapse; font-size: 13px; min-width: 50%; }
+    .md th, .md td {
+      border: 1px solid var(--border);
+      padding: 6px 10px;
+      text-align: left;
+      vertical-align: top;
+    }
+    .md th { background: rgba(255,255,255,.04); font-weight: 600; }
+    .md tbody tr:nth-child(even) td { background: rgba(255,255,255,.02); }
     .edit-status {
       color: var(--accent);
       font-family: var(--mono);
@@ -223,9 +296,13 @@
         <input id="q" placeholder="search… (try: 09.02 or 'call' or 'schema')" />
       </div>
 
+      <div class="seg" role="group" aria-label="Note view" title="Toggle view (M)">
+        <button type="button" data-view="md" aria-pressed="true">Markdown</button>
+        <button type="button" data-view="raw" aria-pressed="false">Raw</button>
+      </div>
       <button class="btn primary" id="addBtn" title="Create note (Ctrl+Enter)">New note</button>
       <button class="btn" id="clearBtn" title="Deletes ALL notes. No undo.">Nuke</button>
-      <div class="hint">Shortcuts: <kbd>Ctrl</kbd>+<kbd>Enter</kbd> save • <kbd>/</kbd> search • double-click note to edit</div>
+      <div class="hint">Shortcuts: <kbd>Ctrl</kbd>+<kbd>Enter</kbd> save • <kbd>/</kbd> search • <kbd>M</kbd> markdown/raw • double-click note to edit</div>
     </div>
   </header>
 
@@ -235,7 +312,7 @@
         <div class="bar">
           <span id="nowStamp"></span>
           <span class="spacer"></span>
-          <span>Write a block. Hit <kbd>Ctrl</kbd>+<kbd>Enter</kbd> or tap Save note.</span>
+          <span>Write a block (Markdown works). Hit <kbd>Ctrl</kbd>+<kbd>Enter</kbd> or tap Save note.</span>
         </div>
         <textarea id="draft" spellcheck="false" placeholder="Dump thoughts here…"></textarea>
         <div class="composer-actions">
@@ -250,7 +327,7 @@
   <div class="toast" id="toast"></div>
 
   <script>
-    // BenOS Scratchpad v1 — timestamped blocks, local only.
+    // BenOS Scratchpad v1 — timestamped blocks, local only. Notes render as basic Markdown (toggle to Raw).
     const KEY = "benos:scratchpad:v1";
     const $ = (id) => document.getElementById(id);
 
@@ -303,6 +380,197 @@
         "&": "&amp;",
         "\"": "&quot;"
       }[s]));
+    }
+
+    // ---- Markdown (basic, safe: everything is escaped before tags are added) ----
+    const LIST_RE = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+
+    function safeUrl(url) {
+      return /^(https?:|mailto:|#)/i.test(url) ? url : "";
+    }
+
+    function renderInline(text) {
+      const codes = [];
+      let s = text.replace(/`([^`]+)`/g, (_, c) => {
+        codes.push(c);
+        return `\u0000${codes.length - 1}\u0000`;
+      });
+      s = escapeHtml(s);
+      s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, label, url) => {
+        const u = safeUrl(url);
+        return u ? `<a href="${u}" target="_blank" rel="noopener noreferrer">${label}</a>` : m;
+      });
+      s = s.replace(/(^|[\s(])(https?:\/\/[^\s<]+[^\s<.,;:!?)])/g,
+        (_, pre, url) => `${pre}<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`);
+      s = s.replace(/\*\*(?=\S)(.+?)\*\*/g, "<strong>$1</strong>");
+      s = s.replace(/(^|[^*\w])\*(?=\S)([^*]+?)\*(?!\w)/g, "$1<em>$2</em>");
+      s = s.replace(/~~(?=\S)(.+?)~~/g, "<del>$1</del>");
+      return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${escapeHtml(codes[Number(i)])}</code>`);
+    }
+
+    function indentOf(line) {
+      return line.match(/^\s*/)[0].replace(/\t/g, "  ").length;
+    }
+
+    function splitRow(line) {
+      let s = line.trim();
+      if (s.startsWith("|")) s = s.slice(1);
+      if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1);
+      return s.split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, "|"));
+    }
+
+    function isTableSep(line) {
+      return line.includes("-") && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(line);
+    }
+
+    function startsBlock(line, next) {
+      return /^\s*(```|~~~)/.test(line) ||
+        /^#{1,6}\s/.test(line) ||
+        /^\s*>/.test(line) ||
+        /^\s*([-*_])(\s*\1){2,}\s*$/.test(line) ||
+        LIST_RE.test(line) ||
+        (line.includes("|") && next !== undefined && isTableSep(next));
+    }
+
+    function renderTable(header, sep, rows) {
+      const aligns = splitRow(sep).map(c =>
+        c.startsWith(":") && c.endsWith(":") ? "center" : c.endsWith(":") ? "right" : "");
+      const cols = header.length;
+      const cell = (tag, text, i) => {
+        const a = aligns[i] ? ` style="text-align:${aligns[i]}"` : "";
+        return `<${tag}${a}>${renderInline(text || "")}</${tag}>`;
+      };
+      const head = header.map((c, i) => cell("th", c, i)).join("");
+      const body = rows.map(r =>
+        `<tr>${Array.from({ length: cols }, (_, i) => cell("td", r[i], i)).join("")}</tr>`).join("");
+      return `<div class="md-table"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+    }
+
+    function renderList(lines) {
+      const base = indentOf(lines[0]);
+      const ordered = /\d/.test(lines[0].match(LIST_RE)[2]);
+      const start = ordered ? parseInt(lines[0].match(LIST_RE)[2], 10) : 1;
+      const items = [];
+      for (const line of lines) {
+        const m = line.match(LIST_RE);
+        if (m && indentOf(line) <= base) items.push({ text: m[3], children: [] });
+        else if (items.length) items[items.length - 1].children.push(line);
+      }
+      const html = items.map(item => {
+        let cls = "";
+        let text = item.text;
+        const task = text.match(/^\[( |x|X)\]\s+(.*)$/);
+        let lead = "";
+        if (task) {
+          cls = ' class="task"';
+          lead = `<input type="checkbox" disabled${task[1] === " " ? "" : " checked"}>`;
+          text = task[2];
+        }
+        const kids = item.children.filter(l => l.trim());
+        let nested = "";
+        if (kids.length) {
+          const min = Math.min(...kids.map(indentOf));
+          nested = renderMarkdown(item.children.map(l => l.replace(/\t/g, "  ").slice(min)).join("\n"));
+        }
+        return `<li${cls}>${lead}${renderInline(text)}${nested}</li>`;
+      }).join("");
+      const tag = ordered ? "ol" : "ul";
+      const startAttr = ordered && start !== 1 ? ` start="${start}"` : "";
+      return `<${tag}${startAttr}>${html}</${tag}>`;
+    }
+
+    function renderMarkdown(src) {
+      const lines = String(src).replace(/\r\n?/g, "\n").split("\n");
+      const out = [];
+      let i = 0;
+
+      while (i < lines.length) {
+        const line = lines[i];
+        if (!line.trim()) { i++; continue; }
+
+        let m = line.match(/^\s*(```|~~~)/);
+        if (m) {
+          const fence = m[1];
+          const buf = [];
+          i++;
+          while (i < lines.length && !lines[i].trim().startsWith(fence)) buf.push(lines[i++]);
+          i++;
+          out.push(`<pre class="md-code"><code>${escapeHtml(buf.join("\n"))}</code></pre>`);
+          continue;
+        }
+
+        m = line.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/);
+        if (m) {
+          const n = m[1].length;
+          out.push(`<h${n}>${renderInline(m[2])}</h${n}>`);
+          i++;
+          continue;
+        }
+
+        if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
+          out.push("<hr>");
+          i++;
+          continue;
+        }
+
+        if (line.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+          const header = splitRow(line);
+          const sep = lines[i + 1];
+          const rows = [];
+          i += 2;
+          while (i < lines.length && lines[i].trim() && lines[i].includes("|")) rows.push(splitRow(lines[i++]));
+          out.push(renderTable(header, sep, rows));
+          continue;
+        }
+
+        if (/^\s*>/.test(line)) {
+          const buf = [];
+          while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ""));
+          out.push(`<blockquote>${renderMarkdown(buf.join("\n"))}</blockquote>`);
+          continue;
+        }
+
+        if (LIST_RE.test(line)) {
+          const buf = [];
+          while (i < lines.length) {
+            const l = lines[i];
+            if (l.trim() && (LIST_RE.test(l) || indentOf(l) > 0)) { buf.push(l); i++; continue; }
+            if (!l.trim() && i + 1 < lines.length && (LIST_RE.test(lines[i + 1]) || indentOf(lines[i + 1]) > 0) && lines[i + 1].trim()) {
+              buf.push(l); i++; continue;
+            }
+            break;
+          }
+          out.push(renderList(buf));
+          continue;
+        }
+
+        const buf = [];
+        while (i < lines.length && lines[i].trim() && !(buf.length && startsBlock(lines[i], lines[i + 1]))) {
+          buf.push(lines[i++]);
+        }
+        out.push(`<p>${buf.map(renderInline).join("<br>")}</p>`);
+      }
+
+      return out.join("\n");
+    }
+
+    function noteTitle(text) {
+      const first = text.split("\n").find(l => l.trim()) || "";
+      return first.replace(/^\s*(#{1,6}\s+|[-*+]\s+|>\s*)/, "").slice(0, 90) || "(blank)";
+    }
+
+    // ---- View mode (markdown / raw), remembered per browser ----
+    const VIEW_KEY = "benos:scratchpad:view";
+    let viewMode = "md";
+    try { if (localStorage.getItem(VIEW_KEY) === "raw") viewMode = "raw"; } catch {}
+
+    function setViewMode(mode) {
+      viewMode = mode === "raw" ? "raw" : "md";
+      try { localStorage.setItem(VIEW_KEY, viewMode); } catch {}
+      document.querySelectorAll(".seg [data-view]").forEach(b => {
+        b.setAttribute("aria-pressed", String(b.dataset.view === viewMode));
+      });
+      render();
     }
 
     function autosizeTextarea(textarea) {
@@ -403,7 +671,7 @@
         const el = document.createElement("article");
         el.className = "note";
 
-        const title = n.text.split("\n")[0].slice(0, 90) || "(blank)";
+        const title = noteTitle(n.text);
         const pinnedPill = n.pinned ? `<span class="pill pin">pinned</span>` : "";
 
         el.innerHTML = `
@@ -414,7 +682,9 @@
             <span class="spacer"></span>
             <span title="${escapeHtml(title)}">${escapeHtml(title)}</span>
           </div>
-          <pre title="Double-click to edit"></pre>
+          ${viewMode === "md"
+            ? `<div class="md body" title="Double-click to edit">${renderMarkdown(n.text)}</div>`
+            : `<pre class="body" title="Double-click to edit"></pre>`}
           <div class="actions">
             <button class="btn" data-act="copy">Copy</button>
             <button class="btn" data-act="edit">Edit</button>
@@ -423,7 +693,8 @@
           </div>
         `;
 
-        el.querySelector("pre").textContent = n.text;
+        const body = el.querySelector(".body");
+        if (viewMode === "raw") body.textContent = n.text;
 
         el.querySelector('[data-act="copy"]').addEventListener("click", async () => {
           try {
@@ -446,7 +717,8 @@
           deleteNote(n.id);
         });
 
-        el.querySelector("pre").addEventListener("dblclick", () => {
+        body.addEventListener("dblclick", (e) => {
+          if (e.target.closest("a")) return;
           startEdit(el, n);
         });
 
@@ -483,7 +755,7 @@
       }
 
       el.classList.add("editing");
-      el.querySelector("pre").after(editor);
+      el.querySelector(".body").after(editor);
       actions.innerHTML = `
         <span class="edit-status">Editing · Ctrl+Enter saves · Esc cancels</span>
         <button class="btn primary" data-act="save-edit">Save</button>
@@ -526,6 +798,9 @@
     });
 
     q.addEventListener("input", () => render());
+    document.querySelectorAll(".seg [data-view]").forEach(b => {
+      b.addEventListener("click", () => setViewMode(b.dataset.view));
+    });
 
     // Shortcuts
     document.addEventListener("keydown", (e) => {
@@ -533,6 +808,11 @@
         e.preventDefault();
         q.focus();
         q.select();
+      }
+      if ((e.key === "m" || e.key === "M") && !e.ctrlKey && !e.metaKey && !e.altKey &&
+          !document.activeElement.matches("input, textarea")) {
+        e.preventDefault();
+        setViewMode(viewMode === "md" ? "raw" : "md");
       }
       if (e.ctrlKey && e.key === "Enter" && document.activeElement !== q) {
         e.preventDefault();
@@ -543,7 +823,7 @@
       }
     });
 
-    render();
+    setViewMode(viewMode);
     draft.focus();
   </script>
 </body>
